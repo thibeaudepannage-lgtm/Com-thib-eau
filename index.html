@@ -174,8 +174,8 @@ button{cursor:pointer}
 (function(){
   var STATUTS = [
     {k:"nouveau", label:"À faire",  court:"À faire",  c:"var(--s-nouveau)", vide:"Rien à faire pour l'instant."},
+    {k:"thibaud", label:"Thibaud",  court:"Thibaud",  c:"var(--s-vu)",      vide:"Rien pour Thibaud."},
     {k:"doriane", label:"Doriane",  court:"Doriane",  c:"var(--s-doriane)", vide:"Rien pour Doriane."},
-    {k:"vu",      label:"Pris en compte", court:"Pris", c:"var(--s-vu)",    vide:"Rien de pris en compte."},
     {k:"encours", label:"En cours", court:"En cours", c:"var(--s-encours)", vide:"Rien en cours."},
     {k:"traite",  label:"Traité",   court:"Traité",   c:"var(--s-traite)",  vide:"Rien de traité ces 7 derniers jours."}
   ];
@@ -444,10 +444,26 @@ button{cursor:pointer}
     $("notice").textContent = "Firebase ne s'est pas chargé. Vérifie ta connexion internet et recharge la page.";
     rendre(); return;
   }
+  // Menage : les cartes restees plus de 7 jours dans « Traité » sont supprimees pour de bon
+  // (avec leurs pieces jointes). Seule la colonne Traité est concernee.
+  var purgees = {};
+  function purgerTraites(){
+    if(!db) return;
+    var now = Date.now();
+    notes.forEach(function(n){
+      if(n.statut !== "traite" || purgees[n.id]) return;
+      if(now - (n.statutLe || n.cree || now) <= SEPT_JOURS) return;
+      purgees[n.id] = true;
+      db.doc("notes/" + n.id).delete().then(function(){
+        if(typeof assets !== "undefined" && assets && Array.isArray(n.pieces)) n.pieces.forEach(function(p){ assets.delete(p.id).catch(function(){}); });
+      }, function(){ delete purgees[n.id]; });
+    });
+  }
   firebase.initializeApp(window.FIREBASE_CONFIG);
   db = firebase.firestore();
   db.collection("notes").limit(1000).onSnapshot(function(snap){
-    notes = snap.docs.map(function(doc){ var o = Object.assign({}, doc.data() || {}); o.id = doc.id; return o; });
+    notes = snap.docs.map(function(doc){ var o = Object.assign({}, doc.data() || {}); o.id = doc.id; if(o.statut === "vu") o.statut = "thibaud"; return o; });
+    purgerTraites();
     // Premiere ouverture sur cet appareil : les anciens commentaires comptent comme deja vus.
     if(premiereFois){ notes.forEach(function(n){ vus[n.id] = dernierCom(n); }); sauverVus(); premiereFois = false; }
     pret = true; majAcces(); rendre();
