@@ -133,6 +133,20 @@ button{cursor:pointer}
 .reply button{flex:none;padding:8px 12px}
 .reply input{padding:8px 10px}
 
+/* Nouveautes : commentaires ajoutes et cartes changees de colonne par quelqu'un d'autre */
+.newdep{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--com);background:var(--com-bg);padding:3px 9px;border-radius:999px;overflow-wrap:anywhere}
+.alerte{background:var(--com-bg);border:2px solid var(--com);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.alerte-tete{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.alerte-tete strong{font-family:var(--display);font-size:17px;font-weight:800;color:var(--fg)}
+.alerte-tete .link{margin-left:auto}
+.alerte ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.alerte li button{width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.alerte li button:hover{border-color:var(--com)}
+.alerte .quoi{font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.alerte .ext{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.card.flash{box-shadow:0 0 0 4px var(--com)}
+@media (prefers-reduced-motion:no-preference){ .card{transition:border-color .15s, box-shadow .3s} }
+
 @media (max-width:1000px){
   .tabs{display:flex}
   .board{grid-template-columns:minmax(0,1fr)}
@@ -165,6 +179,8 @@ button{cursor:pointer}
   </form>
 
   <div class="notice" id="notice" hidden></div>
+
+  <section class="alerte" id="alerte" hidden aria-live="polite"></section>
 
   <nav class="tabs" id="tabs" aria-label="États"></nav>
   <main class="board" id="board"></main>
@@ -199,11 +215,34 @@ button{cursor:pointer}
     return t;
   }
   function nouveauCom(n){ var t = dernierCom(n); return t > 0 && t > (vus[n.id] || 0); }
+
+  // Changements de colonne deja vus sur cet appareil : { idCarte : heure du dernier changement vu }
+  var vusDep = null;
+  try { vusDep = JSON.parse(localStorage.getItem("fil_vus_dep") || "null"); } catch(e){ vusDep = null; }
+  var premiereFoisDep = !vusDep || typeof vusDep !== "object";
+  if(premiereFoisDep) vusDep = {};
+  function sauverVusDep(){ try { localStorage.setItem("fil_vus_dep", JSON.stringify(vusDep)); } catch(e){} }
+  function nouveauDep(n){ var t = n.statutLe || 0; return t > 0 && t > (vusDep[n.id] || 0); }
+  function nouveaute(n){ return nouveauCom(n) || nouveauDep(n); }
+  function libelle(k){ var s = STATUTS.filter(function(x){ return x.k === k; })[0]; return s ? s.label : "À faire"; }
+  function deplacement(n){
+    var vers = libelle(n.statut);
+    return n.statutAvant ? libelle(n.statutAvant) + " → " + vers : "Arrivée dans « " + vers + " »";
+  }
+
   function marquerVu(id){
     var n = trouver(id); if(!n) return false;
-    var t = dernierCom(n);
-    if(t > (vus[id] || 0)){ vus[id] = t; sauverVus(); return true; }
-    return false;
+    var t = dernierCom(n), change = false;
+    if(t > (vus[id] || 0)){ vus[id] = t; sauverVus(); change = true; }
+    if((n.statutLe || 0) > (vusDep[id] || 0)){ vusDep[id] = n.statutLe; sauverVusDep(); change = true; }
+    return change;
+  }
+  function toutVu(){
+    notes.forEach(function(n){
+      vus[n.id] = Math.max(vus[n.id] || 0, dernierCom(n));
+      vusDep[n.id] = Math.max(vusDep[n.id] || 0, n.statutLe || 0);
+    });
+    sauverVus(); sauverVusDep();
   }
 
   function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
@@ -250,12 +289,13 @@ button{cursor:pointer}
   function carte(n){
     var occupe = !!enCours[n.id], h = "";
     var rep = Array.isArray(n.reponses) ? n.reponses : [];
-    var nv = nouveauCom(n);
-    h += '<article class="card' + (n.urgent ? " urgent" : "") + (nv ? " nouveaucom" : "") + '" data-id="' + esc(n.id) + '">';
-    if(n.urgent || nv){
+    var nv = nouveauCom(n), nd = nouveauDep(n);
+    h += '<article class="card' + (n.urgent ? " urgent" : "") + (nv || nd ? " nouveaucom" : "") + '" data-id="' + esc(n.id) + '">';
+    if(n.urgent || nv || nd){
       h += '<div class="badges">';
       if(n.urgent) h += '<span class="flag">Urgent</span>';
       if(nv) h += '<span class="newcom"><span class="pt"></span>Nouveau commentaire</span>';
+      if(nd) h += '<span class="newdep">↔ Changée de colonne : ' + esc(deplacement(n)) + '</span>';
       h += '</div>';
     }
     if(n.client) h += '<div class="client">' + esc(n.client) + '</div>';
@@ -311,7 +351,7 @@ button{cursor:pointer}
     var actif = document.activeElement, focusId = actif && actif.id && /^(rep|ed)-/.test(actif.id) ? actif.id : null;
     var tabs = "", cols = "";
     STATUTS.forEach(function(s){
-      var g = groupe(s.k), pastille = g.some(nouveauCom) ? '<span class="pt" title="Nouveau commentaire"></span>' : '';
+      var g = groupe(s.k), pastille = g.some(nouveaute) ? '<span class="pt" title="Nouveauté"></span>' : '';
       tabs += '<button type="button" role="tab" data-tab="' + s.k + '" style="--c:' + s.c + '" aria-selected="' + (onglet === s.k) + '"><b>' + g.length + pastille + '</b>' + s.court + '</button>';
       cols += '<section class="col' + (onglet === s.k ? " active" : "") + '" style="--c:' + s.c + '"><h2>' + s.label + (s.k==="traite" ? ' <small>7 derniers jours</small>' : '') + pastille + '<i>' + g.length + '</i></h2>';
       if(!pret) cols += '<div class="empty">Chargement du fil…</div>';
@@ -320,8 +360,51 @@ button{cursor:pointer}
       cols += '</section>';
     });
     $("tabs").innerHTML = tabs; $("board").innerHTML = cols;
+    rendreAlerte();
     if(focusId){ var el = $(focusId); if(el){ el.focus(); var v = el.value; el.value = ""; el.value = v; } }
   }
+
+  // Bandeau en haut de page : liste de tout ce qui a bougé depuis la dernière fois
+  function extrait(n){
+    var t = String(n.client || n.texte || "Carte").replace(/\s+/g, " ").trim();
+    return t.length > 70 ? t.slice(0, 70) + "…" : t;
+  }
+  function rendreAlerte(){
+    var evts = [];
+    if(pret) notes.forEach(function(n){
+      if(nouveauCom(n)){
+        var rep = n.reponses, r = rep[rep.length - 1];
+        evts.push({id:n.id, le:dernierCom(n), quoi:"💬 Nouveau commentaire", ext:extrait(n) + " — « " + String(r.t || "").slice(0, 90) + " »"});
+      }
+      if(nouveauDep(n)){
+        evts.push({id:n.id, le:n.statutLe, quoi:"↔ " + deplacement(n), ext:extrait(n)});
+      }
+    });
+    evts.sort(function(a,b){ return b.le - a.le; });
+    var box = $("alerte");
+    document.title = (evts.length ? "(" + evts.length + ") " : "") + "Le Fil Thib'eau";
+    if(!evts.length){ box.hidden = true; box.innerHTML = ""; return; }
+    var h = '<div class="alerte-tete"><strong>🔔 ' + evts.length + (evts.length > 1 ? " nouveautés" : " nouveauté") + '</strong>'
+      + '<span class="ext">Touche une ligne pour aller à la carte.</span>'
+      + '<button class="link" type="button" data-act="toutvu">Tout marquer comme vu</button></div><ul>';
+    evts.forEach(function(e){
+      h += '<li><button type="button" data-go="' + esc(e.id) + '"><span class="quoi">' + esc(e.quoi) + ' · <span class="ext">' + esc(quand(e.le)) + '</span></span><span class="ext">' + esc(e.ext) + '</span></button></li>';
+    });
+    box.innerHTML = h + '</ul>'; box.hidden = false;
+  }
+  $("alerte").addEventListener("click", function(e){
+    if(e.target.closest('[data-act="toutvu"]')){ toutVu(); rendre(); return; }
+    var b = e.target.closest("[data-go]"); if(!b) return;
+    var n = trouver(b.dataset.go); if(!n) return;
+    var col = STATUTS.some(function(x){ return x.k === n.statut; }) ? n.statut : "nouveau";
+    onglet = col; try { localStorage.setItem("fil_onglet", onglet); } catch(x){}
+    marquerVu(n.id); rendre();
+    var el = document.querySelector('.card[data-id="' + (window.CSS && CSS.escape ? CSS.escape(n.id) : n.id) + '"]');
+    if(el){
+      el.scrollIntoView({block:"center", behavior:"smooth"});
+      el.classList.add("flash"); setTimeout(function(){ el.classList.remove("flash"); }, 2200);
+    }
+  });
 
   function trouver(id){ return notes.filter(function(n){ return n.id === id; })[0]; }
   function ecrire(id, patch){
@@ -360,7 +443,9 @@ button{cursor:pointer}
     var n = trouver(id), act = b.dataset.act; if(!n) return;
     if(act === "statut"){
       if(n.statut === b.dataset.s || !exigerPrenom()) return;
-      ecrire(id, {statut:b.dataset.s, statutPar:prenom, statutLe:Date.now()});
+      var leS = Date.now();
+      vusDep[id] = leS; sauverVusDep(); // mon propre déplacement ne s'affiche pas comme une nouveauté chez moi
+      ecrire(id, {statut:b.dataset.s, statutAvant:(n.statut || "nouveau"), statutPar:prenom, statutLe:leS});
     } else if(act === "urgent"){ ecrire(id, {urgent:!n.urgent}); }
     else if(act === "haut" || act === "bas"){
       var sens = act === "haut" ? -1 : 1, g = groupe(STATUTS.some(function(x){ return x.k === n.statut; }) ? n.statut : "nouveau");
@@ -466,6 +551,8 @@ button{cursor:pointer}
     purgerTraites();
     // Premiere ouverture sur cet appareil : les anciens commentaires comptent comme deja vus.
     if(premiereFois){ notes.forEach(function(n){ vus[n.id] = dernierCom(n); }); sauverVus(); premiereFois = false; }
+    // Pareil pour les changements de colonne : ceux d'avant cette version comptent comme deja vus.
+    if(premiereFoisDep){ notes.forEach(function(n){ vusDep[n.id] = n.statutLe || 0; }); sauverVusDep(); premiereFoisDep = false; }
     pret = true; majAcces(); rendre();
   }, function(){ pret = true; db = null; majAcces(); rendre(); });
 })();
