@@ -140,7 +140,10 @@ button{cursor:pointer}
 .alerte-tete strong{font-family:var(--display);font-size:17px;font-weight:800;color:var(--fg)}
 .alerte-tete .link{margin-left:auto}
 .alerte ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
-.alerte li button{width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.alerte li{display:flex;gap:6px;align-items:stretch}
+.vubtn{flex:none;background:var(--com);color:#fff;border:0;border-radius:7px;padding:6px 12px;font-size:13px;font-weight:700}
+.badges .vubtn{margin-left:auto;padding:4px 12px}
+.alerte li button[data-go]{flex:1 1 auto;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
 .alerte li button:hover{border-color:var(--com)}
 .alerte .quoi{font-weight:600;font-size:14px;overflow-wrap:anywhere}
 .alerte .ext{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
@@ -296,6 +299,7 @@ button{cursor:pointer}
       if(n.urgent) h += '<span class="flag">Urgent</span>';
       if(nv) h += '<span class="newcom"><span class="pt"></span>Nouveau commentaire</span>';
       if(nd) h += '<span class="newdep">↔ Changée de colonne : ' + esc(deplacement(n)) + '</span>';
+      if(nv || nd) h += '<button class="vubtn" type="button" data-act="vu">✓ Vu</button>';
       h += '</div>';
     }
     if(n.client) h += '<div class="client">' + esc(n.client) + '</div>';
@@ -385,20 +389,23 @@ button{cursor:pointer}
     document.title = (evts.length ? "(" + evts.length + ") " : "") + "Le Fil Thib'eau";
     if(!evts.length){ box.hidden = true; box.innerHTML = ""; return; }
     var h = '<div class="alerte-tete"><strong>🔔 ' + evts.length + (evts.length > 1 ? " nouveautés" : " nouveauté") + '</strong>'
-      + '<span class="ext">Touche une ligne pour aller à la carte.</span>'
-      + '<button class="link" type="button" data-act="toutvu">Tout marquer comme vu</button></div><ul>';
+      + '<span class="ext">Touche une ligne pour aller à la carte, « ✓ Vu » pour acquitter.</span>'
+      + '<button class="link" type="button" data-act="toutvu">Tout acquitter</button></div><ul>';
     evts.forEach(function(e){
-      h += '<li><button type="button" data-go="' + esc(e.id) + '"><span class="quoi">' + esc(e.quoi) + ' · <span class="ext">' + esc(quand(e.le)) + '</span></span><span class="ext">' + esc(e.ext) + '</span></button></li>';
+      h += '<li><button type="button" data-go="' + esc(e.id) + '"><span class="quoi">' + esc(e.quoi) + ' · <span class="ext">' + esc(quand(e.le)) + '</span></span><span class="ext">' + esc(e.ext) + '</span></button>'
+        + '<button class="vubtn" type="button" data-vu="' + esc(e.id) + '">✓ Vu</button></li>';
     });
     box.innerHTML = h + '</ul>'; box.hidden = false;
   }
   $("alerte").addEventListener("click", function(e){
     if(e.target.closest('[data-act="toutvu"]')){ toutVu(); rendre(); return; }
+    var v = e.target.closest("[data-vu]");
+    if(v){ marquerVu(v.dataset.vu); rendre(); return; }
     var b = e.target.closest("[data-go]"); if(!b) return;
     var n = trouver(b.dataset.go); if(!n) return;
     var col = STATUTS.some(function(x){ return x.k === n.statut; }) ? n.statut : "nouveau";
     onglet = col; try { localStorage.setItem("fil_onglet", onglet); } catch(x){}
-    marquerVu(n.id); rendre();
+    rendre();
     var el = document.querySelector('.card[data-id="' + (window.CSS && CSS.escape ? CSS.escape(n.id) : n.id) + '"]');
     if(el){
       el.scrollIntoView({block:"center", behavior:"smooth"});
@@ -432,20 +439,19 @@ button{cursor:pointer}
     if(!n || !t || !exigerPrenom()) return;
     var le = Date.now();
     var rep = (Array.isArray(n.reponses) ? n.reponses.slice() : []).concat([{a:prenom, t:t, le:le}]);
-    vus[id] = le; sauverVus();
     ecrire(id, {reponses:rep}).then(function(ok){ if(ok){ delete brouillons[id]; ouvert = null; rendre(); } });
   }
   $("board").addEventListener("click", function(e){
     var carteEl = e.target.closest(".card"); if(!carteEl) return;
     var id = carteEl.dataset.id;
-    if(marquerVu(id)) rendre();
-    var b = e.target.closest("[data-act]"); if(!b || !db) return;
+    var b = e.target.closest("[data-act]"); if(!b) return;
     var n = trouver(id), act = b.dataset.act; if(!n) return;
+    if(act === "vu"){ marquerVu(id); rendre(); return; }
+    if(!db) return;
     if(act === "statut"){
       if(n.statut === b.dataset.s || !exigerPrenom()) return;
-      var leS = Date.now();
-      vusDep[id] = leS; sauverVusDep(); // mon propre déplacement ne s'affiche pas comme une nouveauté chez moi
-      ecrire(id, {statut:b.dataset.s, statutAvant:(n.statut || "nouveau"), statutPar:prenom, statutLe:leS});
+      // Tout changement de colonne s'affiche en alerte (même le sien), jusqu'à ce qu'on l'acquitte.
+      ecrire(id, {statut:b.dataset.s, statutAvant:(n.statut || "nouveau"), statutPar:prenom, statutLe:Date.now()});
     } else if(act === "urgent"){ ecrire(id, {urgent:!n.urgent}); }
     else if(act === "haut" || act === "bas"){
       var sens = act === "haut" ? -1 : 1, g = groupe(STATUTS.some(function(x){ return x.k === n.statut; }) ? n.statut : "nouveau");
